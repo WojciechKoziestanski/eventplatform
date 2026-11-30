@@ -6,6 +6,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.core.annotation.Order;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -17,6 +18,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 @Component
+@Order(1)
 public class DataGenerator implements CommandLineRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DataGenerator.class);
