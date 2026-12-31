@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Platforma wydarzeń – analizy</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+    <style>
+        :root { --bg: #f5f6f8; --card: #fff; --text: #1f2328; --muted: #6b7280; --line: #e5e7eb;
+                --accent: #2563eb; --bad: #dc2626; --good: #16a34a; }
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+        header { padding: 24px 32px 8px; }
+        header h1 { margin: 0 0 4px; font-size: 22px; }
+        header p { margin: 0; color: var(--muted); font-size: 14px; }
+        main { padding: 16px 32px 40px; display: grid; gap: 16px; grid-template-columns: repeat(12, 1fr); }
+        .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+        .card h2 { margin: 0 0 4px; font-size: 15px; }
+        .card .sub { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+        .kpi { grid-column: span 3; }
+        .kpi .value { font-size: 26px; font-weight: 600; margin-top: 6px; }
+        .kpi .label { color: var(--muted); font-size: 13px; }
+        .half { grid-column: span 6; }
+        .full { grid-column: span 12; }
+        .chart { position: relative; height: 300px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+        th { color: var(--muted); font-weight: 500; }
+        td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+        .cmp { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+        .cmp > div { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+        .cmp .label { color: var(--muted); font-size: 12px; }
+        .cmp .value { font-size: 20px; font-weight: 600; margin: 4px 0; }
+        .up { color: var(--good); } .down { color: var(--bad); }
+        .crumbs { font-size: 13px; margin-bottom: 8px; }
+        .crumbs a { color: var(--accent); cursor: pointer; text-decoration: none; }
+        @media (max-width: 900px) { .kpi { grid-column: span 6; } .half { grid-column: span 12; } .cmp { grid-template-columns: repeat(2, 1fr); } }
+    </style>
+</head>
+<body>
+<header>
+    <h1>Platforma rezerwacji wydarzeń – analizy</h1>
+    <p>Dane z hurtowni (schemat dwh). Przychód = kwota faktycznie zapłacona.</p>
+</header>
+<main>
+    <div class="card kpi"><div class="label">Rezerwacje</div><div class="value" id="k-res">–</div></div>
+    <div class="card kpi"><div class="label">Przychód</div><div class="value" id="k-rev">–</div></div>
+    <div class="card kpi"><div class="label">Średnia wartość rezerwacji</div><div class="value" id="k-avg">–</div></div>
+    <div class="card kpi"><div class="label">Anulowane rezerwacje</div><div class="value" id="k-can">–</div></div>
+
+    <div class="card full">
+        <h2 id="cmp-title">Ostatni miesiąc a poprzedni</h2>
+        <p class="sub">Porównanie dwóch okresów wg daty rezerwacji.</p>
+        <div class="cmp" id="cmp"></div>
+    </div>
+
+    <div class="card full">
+        <h2>Rezerwacje w kolejnych miesiącach</h2>
+        <p class="sub">Wszystkie rezerwacje i anulowane, wg miesiąca złożenia rezerwacji.</p>
+        <div class="chart"><canvas id="c-monthly"></canvas></div>
+    </div>
+
+    <div class="card half">
+        <h2>Przychód wg kategorii</h2>
+        <p class="sub">Szkolenia i konferencje mają mniej rezerwacji, ale najdroższe bilety.</p>
+        <div class="chart"><canvas id="c-categories"></canvas></div>
+    </div>
+    <div class="card half">
+        <h2>Popularność wg miasta</h2>
+        <p class="sub">Sprzedane miejsca (bez anulowanych) w wydarzeniach w danym mieście.</p>
+        <div class="chart"><canvas id="c-cities"></canvas></div>
+    </div>
+
+    <div class="card full">
+        <h2>Przychód: od roku do wydarzenia</h2>
+        <p class="sub">Kliknij słupek, żeby zejść poziom niżej (rok → kwartał → miesiąc → wydarzenie). Wg daty wydarzenia.</p>
+        <div class="crumbs" id="crumbs"></div>
+        <div class="chart"><canvas id="c-drill"></canvas></div>
+    </div>
+
+    <div class="card half">
+        <h2>Najpopularniejsze wydarzenia</h2>
+        <p class="sub">10 wydarzeń z największą liczbą sprzedanych miejsc.</p>
+        <table id="t-events"></table>
+    </div>
+    <div class="card half">
+        <h2>Najaktywniejsi użytkownicy</h2>
+        <p class="sub">10 osób z największą liczbą rezerwacji.</p>
+        <table id="t-users"></table>
+    </div>
+    <div class="card full">
+        <h2>Wyniki organizatorów</h2>
+        <p class="sub">10 organizatorów z największym przychodem.</p>
+        <table id="t-org"></table>
+    </div>
+</main>
+
+<script>
+    const zl = v => Number(v ?? 0).toLocaleString('pl-PL', { maximumFractionDigits: 0 }) + ' zł';
+    const num = v => Number(v ?? 0).toLocaleString('pl-PL');
+    const get = url => fetch(url).then(r => r.json());
+    const ACCENT = '#2563eb', BAD = '#dc2626', GREY = '#9ca3af';
+
+    Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+    Chart.defaults.plugins.legend.labels.boxWidth = 12;
+
+    function table(id, columns, rows) {
+        const head = '<tr>' + columns.map(c => `<th class="${c.num ? 'num' : ''}">${c.label}</th>`).join('') + '</tr>';
+        const body = rows.map(r => '<tr>' + columns.map(c =>
+            `<td class="${c.num ? 'num' : ''}">${c.fmt ? c.fmt(r[c.key]) : r[c.key]}</td>`).join('') + '</tr>').join('');
+        document.getElementById(id).innerHTML = head + body;
+    }
+
+    function hbar(id, labels, data, label, fmt) {
+        new Chart(document.getElementById(id), {
+            type: 'bar',
+            data: { labels, datasets: [{ label, data, backgroundColor: ACCENT }] },
+            options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false },
+                tooltip: { callbacks: { label: c => fmt(c.raw) } } },
+                scales: { x: { ticks: { callback: v => fmt(v) } } } }
+        });
+    }
+
+    // KPI
+    get('/api/kpi').then(k => {
+        document.getElementById('k-res').textContent = num(k.reservations);
+        document.getElementById('k-rev').textContent = zl(k.revenue);
+        document.getElementById('k-avg').textContent = zl(k.avg_value);
+        document.getElementById('k-can').textContent = `${num(k.cancelled)} (${k.cancel_rate}%)`;
+    });
+
+    // Porównanie okresów
+    get('/api/comparison').then(c => {
+        document.getElementById('cmp-title').textContent = `Ostatni miesiąc (${c.period}) a poprzedni`;
+        const items = [
+            ['Rezerwacje', c.reservations, c.prev_reservations, num, true],
+            ['Przychód', c.revenue, c.prev_revenue, zl, true],
+            ['Anulowane', c.cancelled, c.prev_cancelled, num, false],
+            ['Średnia wartość', c.avg_value, c.prev_avg_value, zl, true]
+        ];
+        document.getElementById('cmp').innerHTML = items.map(([label, now, prev, fmt, upIsGood]) => {
+            const pct = prev ? (100 * (now - prev) / prev) : null;
+            const cls = pct === null ? '' : ((pct >= 0) === upIsGood ? 'up' : 'down');
+            const txt = pct === null ? '' : `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+            return `<div><div class="label">${label}</div><div class="value">${fmt(now)}</div>
+                    <div class="label">poprzednio ${fmt(prev)} <span class="${cls}">${txt}</span></div></div>`;
+        }).join('');
+    });
+
+    // Miesiące
+    get('/api/monthly').then(rows => {
+        new Chart(document.getElementById('c-monthly'), {
+            type: 'bar',
+            data: { labels: rows.map(r => r.period), datasets: [
+                { label: 'Rezerwacje', data: rows.map(r => r.reservations - r.cancelled), backgroundColor: ACCENT, stack: 's' },
+                { label: 'Anulowane', data: rows.map(r => r.cancelled), backgroundColor: BAD, stack: 's' }
+            ] },
+            options: { maintainAspectRatio: false, scales: { x: { stacked: true }, y: { stacked: true } } }
+        });
+    });
+
+    get('/api/categories').then(rows =>
+        hbar('c-categories', rows.map(r => r.category), rows.map(r => r.revenue), 'Przychód', zl));
+    get('/api/cities').then(rows => {
+        rows.sort((a, b) => b.seats - a.seats);
+        hbar('c-cities', rows.map(r => r.city), rows.map(r => r.seats), 'Miejsca', v => num(v) + ' miejsc');
+    });
+
+    // Drill-down: rok -> kwartał -> miesiąc -> wydarzenie
+    const drillState = [];   // np. [{param:'year', key:2025, label:'2025'}, ...]
+    const levels = ['year', 'quarter', 'month'];
+    let drillChart;
+    function loadDrill() {
+        const params = new URLSearchParams(drillState.map(s => [s.param, s.key])).toString();
+        get('/api/drilldown' + (params ? '?' + params : '')).then(rows => {
+            const crumbs = [{ label: 'Wszystkie lata', depth: 0 }].concat(drillState.map((s, i) => ({ label: s.label, depth: i + 1 })));
+            document.getElementById('crumbs').innerHTML = crumbs.map((c, i) => i < crumbs.length - 1
+                ? `<a data-depth="${c.depth}">${c.label}</a> › ` : `<b>${c.label}</b>`).join('');
+            document.querySelectorAll('#crumbs a').forEach(a => a.onclick = () => {
+                drillState.length = Number(a.dataset.depth); loadDrill();
+            });
+            if (drillChart) drillChart.destroy();
+            const canDrill = drillState.length < levels.length;
+            drillChart = new Chart(document.getElementById('c-drill'), {
+                type: 'bar',
+                data: { labels: rows.map(r => r.label), datasets: [{ label: 'Przychód', data: rows.map(r => r.revenue),
+                        backgroundColor: canDrill ? ACCENT : GREY }] },
+                options: { maintainAspectRatio: false, indexAxis: canDrill ? 'x' : 'y',
+                    scales: { [canDrill ? 'y' : 'x']: { ticks: { callback: v => zl(v) } } },
+                    plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => zl(c.raw) } } },
+                    onClick: (e, el) => {
+                        if (!el.length || !canDrill) return;
+                        const r = rows[el[0].index];
+                        drillState.push({ param: levels[drillState.length], key: r.key, label: r.label });
+                        loadDrill();
+                    } }
+            });
+        });
+    }
+    loadDrill();
+
+    get('/api/top-events').then(rows => table('t-events', [
+        { key: 'title', label: 'Wydarzenie' }, { key: 'city', label: 'Miasto' },
+        { key: 'seats', label: 'Miejsca', num: true, fmt: num },
+        { key: 'occupancy_pct', label: 'Obłożenie', num: true, fmt: v => v + '%' },
+        { key: 'revenue', label: 'Przychód', num: true, fmt: zl }], rows));
+    get('/api/top-users').then(rows => table('t-users', [
+        { key: 'full_name', label: 'Użytkownik' }, { key: 'current_city', label: 'Miasto' },
+        { key: 'reservations', label: 'Rezerwacje', num: true, fmt: num },
+        { key: 'cancelled', label: 'Anulowane', num: true, fmt: num },
+        { key: 'revenue', label: 'Wydał', num: true, fmt: zl }], rows));
+    get('/api/organizers').then(rows => table('t-org', [
+        { key: 'organizer', label: 'Organizator' }, { key: 'events', label: 'Wydarzenia', num: true, fmt: num },
+        { key: 'reservations', label: 'Rezerwacje', num: true, fmt: num },
+        { key: 'revenue', label: 'Przychód', num: true, fmt: zl },
+        { key: 'revenue_per_event', label: 'Na wydarzenie', num: true, fmt: zl },
+        { key: 'cancel_rate', label: 'Anulowania', num: true, fmt: v => v + '%' }], rows));
+</script>
+</body>
+</html>
